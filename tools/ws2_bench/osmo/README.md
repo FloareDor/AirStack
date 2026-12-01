@@ -88,6 +88,7 @@ git clone --branch eungchang/adv-ws2 git@github.com:castacks/AirStack.git
 cd AirStack
 python3 -m venv .venv-ws2
 .venv-ws2/bin/pip install PyYAML Pillow imageio-ffmpeg
+.venv-ws2/bin/pip install optuna==4.5.0   # only for --policy bo_search
 mkdir -p robot/ros_ws/ws2_runtime
 cp tools/ws2_bench/osmo/config.example.yaml robot/ros_ws/ws2_runtime/osmo.yaml
 ```

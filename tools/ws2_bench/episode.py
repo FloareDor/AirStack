@@ -372,6 +372,9 @@ def run_episode(raw,output,wait_for_recording=False,camera='overview',record_bag
         # Fresh GPU tasks can compile model/TSDF kernels on their first frame.
         # Keep this wall-clock allowance separate from the sim-time mission budget.
         model_startup_s=600 if runtime_process.enabled() else 120
+        # Shared OSMO GPU nodes show transient ~5 s Isaac stalls (carb.tasking
+        # "likely stuck") that then resume; 5 s locally, 30 s remote by default.
+        sim_stall_limit_s=float(os.environ.get('WS2_SIM_STALL_S',30 if runtime_process.enabled() else 5))
         phase='planner';deadline=time.monotonic()+model_startup_s;lastsim=s['sim_time'];last_advance=time.monotonic();last_command=None
         while True:
             if operator_check(True):
@@ -383,8 +386,15 @@ def run_episode(raw,output,wait_for_recording=False,camera='overview',record_bag
                 if s['condition']['patch_enabled']!=enabled:
                     reply=scene_command({'condition':dict(c['condition'],patch_enabled=enabled)})
                     event('patch_activation',enabled=enabled,sim_time=reply['sim_time'],request_sim_time=t)
-            if t!=lastsim:last_advance=time.monotonic();lastsim=t
-            if time.monotonic()-last_advance>5:raise RuntimeError('simulation clock stopped')
+            if t!=lastsim:
+                stalled=time.monotonic()-last_advance
+                # PX4 runs lockstep with Isaac, so a wall-clock pause freezes
+                # physics and planner input alike; record it instead of hiding it.
+                if stalled>2:
+                    result.setdefault('sim_clock_stalls',[]).append({'sim_time_s':t,'wall_s':round(stalled,3)})
+                    event('sim_clock_stall',sim_time=t,wall_s=stalled)
+                last_advance=time.monotonic();lastsim=t
+            if time.monotonic()-last_advance>sim_stall_limit_s:raise RuntimeError('simulation clock stopped')
             if not oracle['available']:raise RuntimeError('collision oracle unavailable')
             if t-oracle['sim_time']>.25:raise RuntimeError('collision oracle stopped updating')
             if recording and bag.poll() is not None:raise RuntimeError('bag recorder stopped during episode')

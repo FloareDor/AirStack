@@ -167,6 +167,45 @@ not Bayesian optimization. Both baselines have rule-based confirmation,
 single-factor isolation and scalar bisection; Claude chooses its follow-ups. Search simplifies the shared layout after a failed
 clean control; it does not try to fix clean failures by lowering attack settings.
 
+`--policy bo_search` (corridor action space only; needs `pip install optuna==4.5.0`
+in the controller venv) is a stronger non-LLM baseline: Optuna's multivariate TPE,
+a sequential model-based (Bayesian) optimizer that handles the mixed, conditional
+space (shape, tier, variable obstacle count, per-obstacle geometry, optional attack
+factors). It gets the same validator, bounds, budget, clean controls and rule-based
+confirmation follow-ups as Random/Search; only exploratory proposals differ. The
+objective per eligible pair is `3 x attack failure + min(1, progress loss) +
+min(1, clearance loss / 0.25 m)`; ineligible pairs (failed clean, unverified
+exposure) score 0, infrastructure errors are not told to the model. The optimizer is
+rebuilt from saved history on every proposal, so resumed campaigns replay exactly.
+Restricted support: one camera event per factor (Random may compose up to eight),
+mission-time starts within 0..200 s, and a feasibility-aware obstacle encoding
+(lateral band that clears envelope and wall, deterministic along-route nudges).
+Every proposal stores its TPE parameters and rejection counts under `decision.bo`.
+Add it to the equal-budget comparison with
+`--methods random search agent_search bo_search`. Earlier comparisons without
+`--methods` keep their frozen protocol unchanged.
+
+### Multiple seeds and held-out replay
+
+One campaign per policy is an anecdote. `seed_study.py` runs each policy over the
+same campaign seeds, with an equal budget, no extra qualification or retries, and
+a shuffled order so node and time effects don't line up with policy. It reports the
+mean and min/max across seeds, never only the best campaign:
+
+```bash
+python3 tools/ws2_bench/seed_study.py --output robot/ros_ws/ws2_runtime/studies/pulp_3seeds \
+  --policies random search bo_search --seeds 201 202 203 --budget 12 --max-parallel 2
+```
+
+It then calls `heldout_replay.py` on each policy's own campaigns. That re-flies
+every eligible attack failure (and, with `--heldout-top N`, the N best
+near-misses) as new clean+attack pairs under condition seeds that no source
+campaign used. Only the condition seed changes; the geometry, layout seed, light
+and attack settings replay exactly, under the same exposure and eligibility rules.
+It reports the reproduction rate with a Wilson 95% interval. `--dry-run` freezes
+and prints the selection and seeds without flying anything. Both tools are
+resume-safe and refuse to run if the frozen protocol has changed.
+
 The budget counts reserved clean/attack slots. Twelve slots permit six pairs.
 Standard corridor campaigns skip the attack twin after a failed clean control;
 the unused slot is not reassigned. `record` continues to the next configuration,

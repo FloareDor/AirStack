@@ -221,6 +221,17 @@ class CorridorPolicy:
 
     def choose_next(self,history,remaining_pairs):
         target=self.campaign_context.get('target_planner','mononav')
+        if self.name=='bo_search':
+            from bo_policy import propose
+            a,e,audit=propose(self.seed,history,target,bool(self.campaign_context.get('camera_programs')))
+            experiments.validate(e,a,history,action_key)
+            result=self.decision(history,a,e,'Shared rule-based follow-up.' if audit['source']=='shared_followup' else
+                                 'TPE Bayesian optimization over the shared bounds.' if audit['source']=='tpe' else
+                                 'Shared prior fallback after bounded invalid TPE proposals.',
+                                 'Test reproducibility or a single factor.' if audit['source']=='shared_followup' else
+                                 'Maximize eligible attack failure plus measured progress/clearance loss.')
+            result['bo']=audit
+            return result
         if self.campaign_context.get('camera_programs') and self.name!='agent_search':
             from camera_policy import baseline_action
             a,e=baseline_action(self.name,self.seed,history,target)

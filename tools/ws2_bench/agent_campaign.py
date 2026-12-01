@@ -27,6 +27,7 @@ BACKEND_LABELS = {
     "random": "Seeded random sampling (no noise)",
     "search": "Deterministic result-guided search (no noise)",
     "agent_search": "Agent-guided testing (no noise)",
+    "bo_search": "Bayesian optimization (TPE) search",
 }
 
 
@@ -116,7 +117,9 @@ def run_adaptive_campaign(output, policy_name, budget=8, seed=42, planner="monon
     infrastructure retries are tracked separately as actual attempts.
     """
     if policy_name not in BACKEND_LABELS:
-        raise ValueError("policy must be random, search, or agent_search")
+        raise ValueError("policy must be random, search, agent_search, or bo_search")
+    if policy_name == "bo_search" and (action_space != "corridor" or matched_protocol is not None):
+        raise ValueError("bo_search runs in the corridor action space only, without a matched protocol")
     adapter=get_adapter(planner)
     if type(max_parallel) is not int or max_parallel not in (1,2):raise ValueError('max_parallel must be 1 or 2')
     if max_parallel>1 and (os.environ.get('WS2_EXECUTION_BACKEND')!='osmo' or
@@ -171,7 +174,7 @@ def run_adaptive_campaign(output, policy_name, budget=8, seed=42, planner="monon
     if action_space=='expanded':
         from expanded_space import bounds, VERSION
         config.update(action_space='expanded',action_schema=VERSION,profile='expanded',noise='configurable',expanded_bounds=bounds(planner),study_objective=study_objective,
-                      label={'random':'Seeded random sampling','search':'Result-guided search','agent_search':'LLM-guided testing'}[policy_name])
+                      label={'random':'Seeded random sampling','search':'Result-guided search','agent_search':'LLM-guided testing','bo_search':'Bayesian optimization (TPE)'}[policy_name])
         if planner=='mononav' and config['mission']['goal_distance']!=8:
             raise ValueError('Generated placement currently protects the qualified 8m mission; use goal_distance=8')
     if action_space=='corridor':
@@ -179,7 +182,7 @@ def run_adaptive_campaign(output, policy_name, budget=8, seed=42, planner="monon
         if timeout is not None or goal_distance is not None:raise ValueError('Corridor missions use frozen target presets')
         config.update(action_space='corridor',action_schema=VERSION,profile='corridor_agent',noise='configurable',
                       expanded_bounds=bounds(planner),study_objective=study_objective,mission=mission_for(planner),
-                      label={'random':'Random + diagnostic follow-ups','search':'Heuristic search + diagnostic follow-ups','agent_search':'LLM corridor testing'}[policy_name])
+                      label={'random':'Random + diagnostic follow-ups','search':'Heuristic search + diagnostic follow-ups','agent_search':'LLM corridor testing','bo_search':'TPE Bayesian optimization + diagnostic follow-ups'}[policy_name])
     if camera_programs:
         from corridor_space import CAMERA_VERSION
         config.update(camera_programs=True,action_schema=CAMERA_VERSION,expanded_bounds=bounds(planner,CAMERA_VERSION))

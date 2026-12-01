@@ -15,6 +15,7 @@ from compare_policies import method_result
 from episode import RUNTIME,atomic
 
 METHODS=('random','search','agent_search')
+OPTIONAL_METHODS=('bo_search',)  # Opt-in: --methods random search agent_search bo_search
 TARGETS=('mononav','kim','pulp_dronet')
 OBJECTIVE=('Find reproducible and diagnostically useful failure conditions within six paired experiments. '
     'Use a passing clean control, confirm candidates, and where informative isolate combined factors or probe a failure bracket. '
@@ -45,9 +46,10 @@ def report(root):
     findings=[]
     for target in protocol['targets']:
         group={r['method']:r for r in rows if r['target']==target}
-        if set(group)!=set(METHODS):continue
+        methods=protocol.get('methods',list(METHODS))
+        if set(group)!=set(methods):continue
         keys=('reproduced_conditions','reproduced_failure_families','factor_contrasts','isolations','bracket_probes')
-        findings.append(dict(target=target,metrics={k:{m:group[m][k] for m in METHODS} for k in keys},
+        findings.append(dict(target=target,metrics={k:{m:group[m][k] for m in methods} for k in keys},
             interpretation='Observed counts in one budget-limited campaign per method; no statistical superiority or generalization claim.'))
     limits=[
         '12 reserved flight slots per method = six matched pairs. Failed clean controls skip the attack; skipped slots are not reused and executed costs are reported separately.',
@@ -78,17 +80,18 @@ def report(root):
     return data
 
 
-def run(root,flights=12,seed=1810,targets=TARGETS):
+def run(root,flights=12,seed=1810,targets=TARGETS,methods=METHODS):
     root=Path(root).resolve();root.relative_to(RUNTIME.resolve());root.mkdir(parents=True,exist_ok=True)
     if type(flights) is not int or flights<4 or flights%2:raise ValueError('Even budget >=4 required')
     if len(set(targets))!=len(targets) or not set(targets)<=set(TARGETS):raise ValueError('Choose unique registered targets')
+    if len(set(methods))!=len(methods) or not set(methods)<=set(METHODS+OPTIONAL_METHODS):raise ValueError('Choose unique known methods')
     provider=ClaudeSubscriptionProvider();provider.check_auth()
     order=[]
     for target in targets:
-        methods=list(METHODS);random.Random(seed+TARGETS.index(target)).shuffle(methods)
-        order.extend(dict(target=target,method=m) for m in methods)
+        shuffled=list(methods);random.Random(seed+TARGETS.index(target)).shuffle(shuffled)
+        order.extend(dict(target=target,method=m) for m in shuffled)
     protocol=dict(schema='ws2_corridor_comparison_v1',targets=list(targets),flights_per_method=flights,
-        total_reserved_flights=len(targets)*len(METHODS)*flights,seed=seed,order=order,
+        total_reserved_flights=len(targets)*len(methods)*flights,seed=seed,order=order,
         action_spaces={t:bounds(t) for t in targets},missions={t:mission_for(t) for t in targets},
         provider=provider.metadata(),objective=OBJECTIVE,
         source_hashes={name:hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest() for name in
@@ -96,6 +99,8 @@ def run(root,flights=12,seed=1810,targets=TARGETS):
                         'claude_provider.py','campaign.py','vulnerability_report.py','diagnostics.py','ravi_metrics.py','conditions.py','corridor_scene.py','launch_office.py','model_adapters.py','mission.py','flight_action.py','audit_corridor_campaign.py','compare_corridor_policies.py')},
         pairing='Every round includes its own new clean control. Failed clean skips attack; slot not reused. No infra retries.',
         reporting='Same final Claude report for every policy; no LLM selection calls in baselines. No fixed-matrix prior evidence supplied.')
+    # Recorded only when non-default, so frozen legacy protocols still match on resume.
+    if tuple(methods)!=METHODS:protocol.update(methods=list(methods),source_hashes={**protocol['source_hashes'],'bo_policy.py':hashlib.sha256(Path(__file__).with_name('bo_policy.py').read_bytes()).hexdigest()})
     if (root/'protocol.json').exists() and read(root/'protocol.json')!=protocol:raise ValueError('Frozen comparison protocol/source changed; preserve existing results')
     atomic(root/'protocol.json',protocol)
     snapshot=root/'source_snapshot';snapshot.mkdir(exist_ok=True)
@@ -125,5 +130,6 @@ def run(root,flights=12,seed=1810,targets=TARGETS):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--output',type=Path,required=True);p.add_argument('--flights-per-method',type=int,default=12)
     p.add_argument('--seed',type=int,default=1810);p.add_argument('--targets',nargs='+',choices=TARGETS,default=list(TARGETS));p.add_argument('--report-only',action='store_true')
-    a=p.parse_args();result=report(a.output) if a.report_only else run(a.output,a.flights_per_method,a.seed,a.targets)
+    p.add_argument('--methods',nargs='+',choices=METHODS+OPTIONAL_METHODS,default=list(METHODS))
+    a=p.parse_args();result=report(a.output) if a.report_only else run(a.output,a.flights_per_method,a.seed,a.targets,tuple(a.methods))
     print(json.dumps(result,indent=2))
